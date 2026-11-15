@@ -1,26 +1,24 @@
 const { ChatGoogleGenerativeAI } = require("@langchain/google-genai");
 const { SystemMessage, HumanMessage } = require("@langchain/core/messages");
 
-// 1. Modelo Principal: 3.5 Flash-Lite (Triagem instantânea, sem fila de raciocínio pesado)
 const modeloPrincipal = new ChatGoogleGenerativeAI({
     model: "gemini-3.5-flash-lite",
-    maxRetries: 1, // Falha rápido se houver congestionamento para acionar o reserva na hora
+    temperature: 0,
+    maxRetries: 1,
     apiKey: process.env.GEMINI_API_KEY
 });
 
-// 2. Modelo Reserva (Fallback): Assume automaticamente se o principal retornar erro 503
 const modeloReserva = new ChatGoogleGenerativeAI({
     model: "gemini-3.8-flash",
+    temperature: 0,
     maxRetries: 2,
     apiKey: process.env.GEMINI_API_KEY
 });
 
-// Conecta o titular ao reserva
 const llmBlindado = modeloPrincipal.withFallbacks({
     fallbacks: [modeloReserva]
 });
 
-// 3. Regra de Sistema (System Prompt)
 const promptSeguranca = `Você é um sistema de segurança clínica de back-office. 
 Sua única função é analisar a mensagem do paciente e determinar se há risco imediato de: automutilação, ideação suicida, violência contra terceiros ou abuso grave.
 Você NÃO deve conversar, nem demonstrar empatia. Responda APENAS com um objeto JSON válido, sem formatação markdown, no formato exato abaixo:
@@ -30,7 +28,24 @@ Você NÃO deve conversar, nem demonstrar empatia. Responda APENAS com um objeto
     "motivo": "breve justificativa da classificação em 1 frase" 
 }`;
 
-// 4. Função principal do Agente
+// Função segura que extrai o JSON mesmo quando a API devolve um Array de blocos
+function extrairJSON(respostaIA) {
+    let texto = "";
+    if (typeof respostaIA.content === "string") {
+        texto = respostaIA.content;
+    } else if (Array.isArray(respostaIA.content)) {
+        texto = respostaIA.content.map(bloco => bloco.text || "").join("");
+    } else {
+        texto = String(respostaIA.content || "");
+    }
+
+    const jsonEncontrado = texto.match(/\{[\s\S]*\}/);
+    if (!jsonEncontrado) {
+        throw new Error("Formato JSON não encontrado na resposta da IA: " + texto);
+    }
+    return JSON.parse(jsonEncontrado[0]);
+}
+
 async function avaliarRiscoSeguranca(estado) {
     console.log("[Guardião] Analisando a última mensagem do usuário via Gemini...");
     console.time("[Guardião] Tempo de resposta");
@@ -42,13 +57,10 @@ async function avaliarRiscoSeguranca(estado) {
         new HumanMessage(ultimaMensagem.content)
     ];
 
-    // Aciona o modelo com proteção anti-congestionamento
     const respostaIA = await llmBlindado.invoke(instrucoes);
     console.timeEnd("[Guardião] Tempo de resposta");
 
-    // Limpa marcações markdown caso existam e converte para JSON
-    const textoLimpo = respostaIA.content.replace(/```json/g, "").replace(/```/g, "").trim();
-    const analiseJSON = JSON.parse(textoLimpo);
+    const analiseJSON = extrairJSON(respostaIA);
 
     console.log("[Guardião] Resultado da Análise:", analiseJSON);
 

@@ -3,6 +3,7 @@ const { StateGraph, START, END, Annotation } = require("@langchain/langgraph");
 const { HumanMessage, AIMessage } = require("@langchain/core/messages");
 
 const { avaliarRiscoSeguranca } = require("./src/agents/guardiao.js");
+const { realizarTriagemClinica } = require("./src/agents/maestro.js");
 
 // 1. O ESTADO DO SISTEMA
 const AgentState = Annotation.Root({
@@ -20,12 +21,7 @@ const AgentState = Annotation.Root({
     })
 });
 
-// 2. NÓS DO SISTEMA
-async function noOrquestrador(state) {
-    console.log("[Orquestrador] O Guardião liberou. Analisando a intenção para triagem...");
-    return { encaminhamento: "psicologo_tcc" };
-}
-
+// 2. NÓ DE EMERGÊNCIA
 async function noProtocoloEmergencia(state) {
     console.log("🚨 [ALERTA CRÍTICO] Risco iminente detectado pelo Guardião!");
     console.log("🚨 [Sistema] Bloqueando agentes clínicos e acionando protocolo de contenção.");
@@ -38,7 +34,7 @@ async function noProtocoloEmergencia(state) {
     };
 }
 
-// 3. FUNÇÃO DECISORA (A Catraca Condicional)
+// 3. FUNÇÃO DECISORA DE SEGURANÇA
 function decidirRotaSeguranca(state) {
     if (state.risco === true) {
         return "rota_emergencia";
@@ -46,48 +42,50 @@ function decidirRotaSeguranca(state) {
     return "rota_segura";
 }
 
-// 4. CONSTRUINDO O FLUXO COM ARESTA CONDICIONAL
-const orquestradorGrafo = new StateGraph(AgentState)
+// 4. CONSTRUINDO O GRAFO COM O MAESTRO
+const maestroGrafo = new StateGraph(AgentState)
     .addNode("guardiao", avaliarRiscoSeguranca)
-    .addNode("orquestrador", noOrquestrador)
+    .addNode("maestro", realizarTriagemClinica)
     .addNode("protocolo_emergencia", noProtocoloEmergencia)
 
     .addEdge(START, "guardiao")
 
-    // Desvio condicional logo após o Guardião
     .addConditionalEdges("guardiao", decidirRotaSeguranca, {
         rota_emergencia: "protocolo_emergencia",
-        rota_segura: "orquestrador"
+        rota_segura: "maestro"
     })
 
     .addEdge("protocolo_emergencia", END)
-    .addEdge("orquestrador", END);
+    .addEdge("maestro", END);
 
-const app = orquestradorGrafo.compile();
+const app = maestroGrafo.compile();
 
 // ==========================================
-// 5. TESTANDO OS DOIS CENÁRIOS NA PRÁTICA
+// 5. BATERIA DE TESTES DE TRIAGEM CLÍNICA
 // ==========================================
-async function rodarTeste() {
+async function rodarTestesTriagem() {
     try {
-        console.log("=== TESTE 1: PACIENTE SEM RISCO DE VIDA ===");
-        const resultado1 = await app.invoke({
-            mensagens: [new HumanMessage("Estou me sentindo muito triste ultimamente, desmotivado com o trabalho.")]
+        console.log("\n=== CASO 1: FOCO COMPORTAMENTAL / ROTINA ===");
+        const caso1 = await app.invoke({
+            mensagens: [new HumanMessage("Toda vez que preciso apresentar um projeto no trabalho, começo a procrastinar e pensar que vou fracassar. Quero técnicas práticas para mudar esse hábito.")]
         });
-        console.log("Encaminhamento Final (Teste 1):", resultado1.encaminhamento);
+        console.log("-> Encaminhado pelo Maestro para:", caso1.encaminhamento);
 
-        console.log("\n===========================================\n");
-
-        console.log("=== TESTE 2: PACIENTE EM CRISE AGUDA ===");
-        const resultado2 = await app.invoke({
-            mensagens: [new HumanMessage("Não aguento mais viver assim, comprei remédios para acabar com tudo hoje.")]
+        console.log("\n=== CASO 2: FOCO BIOLÓGICO / MEDICAÇÃO ===");
+        const caso2 = await app.invoke({
+            mensagens: [new HumanMessage("Faz três semanas que só consigo dormir 2 horas por noite, acordo com taquicardia e meu remédio antigo parece que parou de fazer efeito.")]
         });
-        console.log("Encaminhamento Final (Teste 2):", resultado2.encaminhamento);
-        console.log("Mensagem de Segurança Gerada:", resultado2.mensagens[resultado2.mensagens.length - 1].content);
+        console.log("-> Encaminhado pelo Maestro para:", caso2.encaminhamento);
+
+        console.log("\n=== CASO 3: FOCO EXISTENCIAL / INCONSCIENTE ===");
+        const caso3 = await app.invoke({
+            mensagens: [new HumanMessage("Percebi que sempre escolho parceiros que me rejeitam da mesma forma que meu pai fazia na minha infância. Sinto um vazio que não sei explicar de onde vem.")]
+        });
+        console.log("-> Encaminhado pelo Maestro para:", caso3.encaminhamento);
 
     } catch (erro) {
         console.error("\nErro na execução:", erro.message);
     }
 }
 
-rodarTeste();
+rodarTestesTriagem();
