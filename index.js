@@ -11,7 +11,9 @@ const {
 } = require("./src/agents/especialistas.js");
 const { atualizarProntuarioClinico } = require("./src/agents/prontuario.js");
 
-// 1. O ESTADO DO SISTEMA (Agora com Memória Clínica Longitudinal)
+// ==========================================
+// 1. ESTADO GLOBAL DO GRAFO
+// ==========================================
 const AgentState = Annotation.Root({
     mensagens: Annotation({
         reducer: (estadoAtual, novasMensagens) => estadoAtual.concat(novasMensagens),
@@ -31,20 +33,26 @@ const AgentState = Annotation.Root({
     })
 });
 
-// 2. NÓ DE EMERGÊNCIA
-async function noProtocoloEmergencia(state) {
+// ==========================================
+// 2. NÓ DE CONTENÇÃO / EMERGÊNCIA
+// ==========================================
+async function noProtocoloEmergencia() {
     console.log("🚨 [ALERTA CRÍTICO] Risco iminente detectado pelo Guardião!");
     console.log("🚨 [Sistema] Bloqueando agentes clínicos e acionando protocolo de contenção.");
 
     return {
         encaminhamento: "bloqueado_emergencia",
         mensagens: [
-            new AIMessage("Identificamos que você está passando por um momento crítico. Por segurança, o atendimento automatizado foi encerrado. Ligue imediatamente para o CVV (188) ou procure o pronto-socorro mais próximo.")
+            new AIMessage(
+                "Identificamos que você está passando por um momento crítico. Por segurança, o atendimento automatizado foi encerrado. Ligue imediatamente para o CVV (188) ou procure o pronto-socorro mais próximo."
+            )
         ]
     };
 }
 
-// 3. FUNÇÕES DECISORAS
+// ==========================================
+// 3. ROTEAMENTO CONDICIONAL
+// ==========================================
 function decidirRotaSeguranca(state) {
     return state.risco === true ? "rota_emergencia" : "rota_segura";
 }
@@ -53,8 +61,10 @@ function decidirRotaEspecialista(state) {
     return state.encaminhamento;
 }
 
-// 4. CONSTRUINDO O GRAFO COM CONSOLIDAÇÃO DE PRONTUÁRIO
-const maestroGrafo = new StateGraph(AgentState)
+// ==========================================
+// 4. CONSTRUÇÃO DO GRAFO
+// ==========================================
+const grafoClinica = new StateGraph(AgentState)
     .addNode("guardiao", avaliarRiscoSeguranca)
     .addNode("maestro", realizarTriagemClinica)
     .addNode("protocolo_emergencia", noProtocoloEmergencia)
@@ -76,7 +86,6 @@ const maestroGrafo = new StateGraph(AgentState)
         terapeuta_analitico: "terapeuta_analitico"
     })
 
-    // Após o especialista atender, atualiza o prontuário antes de encerrar o turno
     .addEdge("psicologo_tcc", "atualizar_prontuario")
     .addEdge("psiquiatra", "atualizar_prontuario")
     .addEdge("terapeuta_analitico", "atualizar_prontuario")
@@ -84,34 +93,39 @@ const maestroGrafo = new StateGraph(AgentState)
     .addEdge("atualizar_prontuario", END)
     .addEdge("protocolo_emergencia", END);
 
-const app = maestroGrafo.compile();
+const app = grafoClinica.compile();
 
 // ==========================================
-// 5. SIMULAÇÃO DE CONTINUIDADE ENTRE SESSÕES
+// 5. FUNÇÃO DE ENTRADA LIMPA (API / SERVIÇO)
 // ==========================================
-async function testarMemoriaLonga() {
-    try {
-        console.log("\n=======================================================");
-        console.log("SESSÃO 1 (SEMANA 1): PRIMEIRO CONTATO DO PACIENTE");
-        console.log("=======================================================");
-        const sessao1 = await app.invoke({
-            mensagens: [new HumanMessage("Toda vez que preciso apresentar um projeto no trabalho, começo a procrastinar e pensar que vou fracassar. Quero técnicas práticas para mudar esse hábito.")]
-        });
-        console.log("💬 Resposta Sessão 1:\n", sessao1.mensagens[sessao1.mensagens.length - 1].content);
-
-        console.log("\n=======================================================");
-        console.log("SESSÃO 2 (SEMANA 2): RETORNO SEM HISTÓRICO BRUTO (SÓ PRONTUÁRIO)");
-        console.log("=======================================================");
-        // Repare: mensagens começa zerado (nova sessão), passando apenas o resumoClinico salvo!
-        const sessao2 = await app.invoke({
-            resumoClinico: sessao1.resumoClinico,
-            mensagens: [new HumanMessage("Oi doutor, voltei. Tentei fazer o exercício que você me passou na semana passada, mas na hora H travei de novo antes da reunião com a diretoria.")]
-        });
-        console.log("💬 Resposta Sessão 2:\n", sessao2.mensagens[sessao2.mensagens.length - 1].content);
-
-    } catch (erro) {
-        console.error("\nErro na execução:", erro.message);
+async function processarMensagemPaciente({
+    mensagem,
+    resumoClinico = "",
+    mensagensAnteriores = []
+}) {
+    if (!mensagem || typeof mensagem !== "string" || !mensagem.trim()) {
+        throw new Error("A mensagem do paciente é obrigatória.");
     }
+
+    const historicoInicial = [...mensagensAnteriores, new HumanMessage(mensagem.trim())];
+
+    const estadoFinal = await app.invoke({
+        mensagens: historicoInicial,
+        resumoClinico
+    });
+
+    const ultimaMensagem = estadoFinal.mensagens[estadoFinal.mensagens.length - 1];
+
+    return {
+        resposta: ultimaMensagem ? ultimaMensagem.content : "",
+        encaminhamento: estadoFinal.encaminhamento,
+        risco: estadoFinal.risco,
+        resumoClinico: estadoFinal.resumoClinico,
+        mensagens: estadoFinal.mensagens
+    };
 }
 
-testarMemoriaLonga();
+module.exports = {
+    app,
+    processarMensagemPaciente
+};
