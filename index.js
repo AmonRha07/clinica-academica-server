@@ -10,6 +10,7 @@ const {
     atenderTerapeutaAnalitico
 } = require("./src/agents/especialistas.js");
 const { atualizarProntuarioClinico } = require("./src/agents/prontuario.js");
+const { obterPaciente, salvarEvolucaoPaciente } = require("./src/storage/pacientesStore.js");
 
 // ==========================================
 // 1. ESTADO GLOBAL DO GRAFO
@@ -96,31 +97,45 @@ const grafoClinica = new StateGraph(AgentState)
 const app = grafoClinica.compile();
 
 // ==========================================
-// 5. FUNÇÃO DE ENTRADA LIMPA (API / SERVIÇO)
+// 5. FUNÇÃO DE ENTRADA COM PERSISTÊNCIA
 // ==========================================
 async function processarMensagemPaciente({
+    pacienteId = "paciente_padrao",
     mensagem,
-    resumoClinico = "",
+    resumoClinico,
     mensagensAnteriores = []
 }) {
     if (!mensagem || typeof mensagem !== "string" || !mensagem.trim()) {
         throw new Error("A mensagem do paciente é obrigatória.");
     }
 
+    const registroPaciente = obterPaciente(pacienteId);
+    const prontuarioBase = typeof resumoClinico === "string"
+        ? resumoClinico
+        : (registroPaciente.resumoClinico || "");
+
     const historicoInicial = [...mensagensAnteriores, new HumanMessage(mensagem.trim())];
 
     const estadoFinal = await app.invoke({
         mensagens: historicoInicial,
-        resumoClinico
+        resumoClinico: prontuarioBase
+    });
+
+    const registroAtualizado = salvarEvolucaoPaciente(pacienteId, {
+        resumoClinico: estadoFinal.resumoClinico,
+        encaminhamento: estadoFinal.encaminhamento,
+        risco: estadoFinal.risco
     });
 
     const ultimaMensagem = estadoFinal.mensagens[estadoFinal.mensagens.length - 1];
 
     return {
+        pacienteId,
         resposta: ultimaMensagem ? ultimaMensagem.content : "",
         encaminhamento: estadoFinal.encaminhamento,
         risco: estadoFinal.risco,
-        resumoClinico: estadoFinal.resumoClinico,
+        resumoClinico: registroAtualizado.resumoClinico,
+        totalInteracoes: registroAtualizado.totalInteracoes,
         mensagens: estadoFinal.mensagens
     };
 }
