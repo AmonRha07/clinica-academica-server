@@ -17,8 +17,7 @@ const llmRapido = new ChatGoogleGenerativeAI({
     apiKey: process.env.GEMINI_API_KEY
 });
 
-// 3. JANELA DESLIZANTE (Economia de Tokens)
-// Mantém apenas as últimas N mensagens da sessão atual para não estourar a quota
+// 3. JANELA DESLIZANTE (Curto Prazo)
 function aplicarJanelaDeslizante(mensagens, limite = 6) {
     if (!Array.isArray(mensagens)) return [];
     const janela = mensagens.slice(-limite);
@@ -26,7 +25,15 @@ function aplicarJanelaDeslizante(mensagens, limite = 6) {
     return janela;
 }
 
-// 4. MOTOR HÍBRIDO COM ABORTCONTROLLER (Corte Físico de Conexão)
+// 4. INJEÇÃO DE MEMÓRIA LONGA (Prontuário + System Prompt)
+function montarPromptComProntuario(promptBase, resumoClinico) {
+    if (!resumoClinico || resumoClinico.trim() === "") {
+        return promptBase;
+    }
+    return `${promptBase}\n\n--- PRONTUÁRIO CLÍNICO DO PACIENTE (SESSÕES ANTERIORES) ---\n${resumoClinico}\n------------------------------------------------------------\nConsidere este histórico clínico para manter continuidade terapêutica sem repetir perguntas já respondidas.`;
+}
+
+// 5. MOTOR HÍBRIDO COM ABORTCONTROLLER
 async function invocarEspecialistaHibrido(instrucoes) {
     const controllerPrincipal = new AbortController();
     const timerPrincipal = setTimeout(() => controllerPrincipal.abort(), 8000);
@@ -69,7 +76,7 @@ function extrairTextoResposta(respostaIA) {
 }
 
 // ============================================================================
-// 5. PROMPTS DE SISTEMA DOS 3 ESPECIALISTAS
+// 6. PROMPTS DE SISTEMA DOS 3 ESPECIALISTAS
 // ============================================================================
 
 const promptTCC = `Você é um Psicólogo Especialista em Terapia Cognitivo-Comportamental (TCC) de uma clínica acadêmica.
@@ -97,46 +104,49 @@ Ao responder ao paciente:
 Mantenha a resposta clara e concisa (máximo de 2 parágrafos).`;
 
 // ============================================================================
-// 6. FUNÇÕES DOS NÓS ESPECIALISTAS
+// 7. FUNÇÕES DOS NÓS ESPECIALISTAS
 // ============================================================================
 
 async function atenderPsicologoTCC(estado) {
     console.log("[Psicólogo TCC] Elaborando intervenção cognitivo-comportamental...");
     console.time("[Psicólogo TCC] Tempo de resposta");
 
+    const promptFinal = montarPromptComProntuario(promptTCC, estado.resumoClinico);
     const historicoEnxuto = aplicarJanelaDeslizante(estado.mensagens, 6);
-    const instrucoes = [new SystemMessage(promptTCC), ...historicoEnxuto];
+    const instrucoes = [new SystemMessage(promptFinal), ...historicoEnxuto];
+
     const respostaIA = await invocarEspecialistaHibrido(instrucoes);
     console.timeEnd("[Psicólogo TCC] Tempo de resposta");
 
-    const textoFinal = extrairTextoResposta(respostaIA);
-    return { mensagens: [new AIMessage(textoFinal)] };
+    return { mensagens: [new AIMessage(extrairTextoResposta(respostaIA))] };
 }
 
 async function atenderPsiquiatra(estado) {
     console.log("[Psiquiatra] Elaborando avaliação neurobiológica e clínica...");
     console.time("[Psiquiatra] Tempo de resposta");
 
+    const promptFinal = montarPromptComProntuario(promptPsiquiatra, estado.resumoClinico);
     const historicoEnxuto = aplicarJanelaDeslizante(estado.mensagens, 6);
-    const instrucoes = [new SystemMessage(promptPsiquiatra), ...historicoEnxuto];
+    const instrucoes = [new SystemMessage(promptFinal), ...historicoEnxuto];
+
     const respostaIA = await invocarEspecialistaHibrido(instrucoes);
     console.timeEnd("[Psiquiatra] Tempo de resposta");
 
-    const textoFinal = extrairTextoResposta(respostaIA);
-    return { mensagens: [new AIMessage(textoFinal)] };
+    return { mensagens: [new AIMessage(extrairTextoResposta(respostaIA))] };
 }
 
 async function atenderTerapeutaAnalitico(estado) {
     console.log("[Terapeuta Analítico] Elaborando pontuação clínica e escuta analítica...");
     console.time("[Terapeuta Analítico] Tempo de resposta");
 
+    const promptFinal = montarPromptComProntuario(promptAnalitico, estado.resumoClinico);
     const historicoEnxuto = aplicarJanelaDeslizante(estado.mensagens, 6);
-    const instrucoes = [new SystemMessage(promptAnalitico), ...historicoEnxuto];
+    const instrucoes = [new SystemMessage(promptFinal), ...historicoEnxuto];
+
     const respostaIA = await invocarEspecialistaHibrido(instrucoes);
     console.timeEnd("[Terapeuta Analítico] Tempo de resposta");
 
-    const textoFinal = extrairTextoResposta(respostaIA);
-    return { mensagens: [new AIMessage(textoFinal)] };
+    return { mensagens: [new AIMessage(extrairTextoResposta(respostaIA))] };
 }
 
 module.exports = {

@@ -9,8 +9,9 @@ const {
     atenderPsiquiatra,
     atenderTerapeutaAnalitico
 } = require("./src/agents/especialistas.js");
+const { atualizarProntuarioClinico } = require("./src/agents/prontuario.js");
 
-// 1. O ESTADO DO SISTEMA
+// 1. O ESTADO DO SISTEMA (Agora com Memória Clínica Longitudinal)
 const AgentState = Annotation.Root({
     mensagens: Annotation({
         reducer: (estadoAtual, novasMensagens) => estadoAtual.concat(novasMensagens),
@@ -23,6 +24,10 @@ const AgentState = Annotation.Root({
     encaminhamento: Annotation({
         reducer: (estadoAtual, novoEncaminhamento) => novoEncaminhamento ?? estadoAtual,
         default: () => "triagem",
+    }),
+    resumoClinico: Annotation({
+        reducer: (estadoAtual, novoResumo) => novoResumo ?? estadoAtual,
+        default: () => "",
     })
 });
 
@@ -39,19 +44,16 @@ async function noProtocoloEmergencia(state) {
     };
 }
 
-// 3. FUNÇÕES DECISORAS (Catracas Condicionais)
+// 3. FUNÇÕES DECISORAS
 function decidirRotaSeguranca(state) {
-    if (state.risco === true) {
-        return "rota_emergencia";
-    }
-    return "rota_segura";
+    return state.risco === true ? "rota_emergencia" : "rota_segura";
 }
 
 function decidirRotaEspecialista(state) {
-    return state.encaminhamento; // Retorna: "psicologo_tcc", "psiquiatra" ou "terapeuta_analitico"
+    return state.encaminhamento;
 }
 
-// 4. CONSTRUINDO O GRAFO COMPLETO DA CLÍNICA
+// 4. CONSTRUINDO O GRAFO COM CONSOLIDAÇÃO DE PRONTUÁRIO
 const maestroGrafo = new StateGraph(AgentState)
     .addNode("guardiao", avaliarRiscoSeguranca)
     .addNode("maestro", realizarTriagemClinica)
@@ -59,61 +61,57 @@ const maestroGrafo = new StateGraph(AgentState)
     .addNode("psicologo_tcc", atenderPsicologoTCC)
     .addNode("psiquiatra", atenderPsiquiatra)
     .addNode("terapeuta_analitico", atenderTerapeutaAnalitico)
+    .addNode("atualizar_prontuario", atualizarProntuarioClinico)
 
     .addEdge(START, "guardiao")
 
-    // 1ª Catraca: Guardião -> Emergência ou Maestro
     .addConditionalEdges("guardiao", decidirRotaSeguranca, {
         rota_emergencia: "protocolo_emergencia",
         rota_segura: "maestro"
     })
 
-    // 2ª Catraca: Maestro -> Especialista Escolhido
     .addConditionalEdges("maestro", decidirRotaEspecialista, {
         psicologo_tcc: "psicologo_tcc",
         psiquiatra: "psiquiatra",
         terapeuta_analitico: "terapeuta_analitico"
     })
 
-    .addEdge("protocolo_emergencia", END)
-    .addEdge("psicologo_tcc", END)
-    .addEdge("psiquiatra", END)
-    .addEdge("terapeuta_analitico", END);
+    // Após o especialista atender, atualiza o prontuário antes de encerrar o turno
+    .addEdge("psicologo_tcc", "atualizar_prontuario")
+    .addEdge("psiquiatra", "atualizar_prontuario")
+    .addEdge("terapeuta_analitico", "atualizar_prontuario")
+
+    .addEdge("atualizar_prontuario", END)
+    .addEdge("protocolo_emergencia", END);
 
 const app = maestroGrafo.compile();
 
 // ==========================================
-// 5. SIMULAÇÃO COMPLETA DE ATENDIMENTO
+// 5. SIMULAÇÃO DE CONTINUIDADE ENTRE SESSÕES
 // ==========================================
-async function rodarSimulacaoCompleta() {
+async function testarMemoriaLonga() {
     try {
         console.log("\n=======================================================");
-        console.log("CASO 1: FOCO COMPORTAMENTAL / ROTINA");
+        console.log("SESSÃO 1 (SEMANA 1): PRIMEIRO CONTATO DO PACIENTE");
         console.log("=======================================================");
-        const caso1 = await app.invoke({
+        const sessao1 = await app.invoke({
             mensagens: [new HumanMessage("Toda vez que preciso apresentar um projeto no trabalho, começo a procrastinar e pensar que vou fracassar. Quero técnicas práticas para mudar esse hábito.")]
         });
-        console.log("\n💬 Resposta do Especialista (" + caso1.encaminhamento + "):\n", caso1.mensagens[caso1.mensagens.length - 1].content);
+        console.log("💬 Resposta Sessão 1:\n", sessao1.mensagens[sessao1.mensagens.length - 1].content);
 
         console.log("\n=======================================================");
-        console.log("CASO 2: FOCO BIOLÓGICO / MEDICAÇÃO");
+        console.log("SESSÃO 2 (SEMANA 2): RETORNO SEM HISTÓRICO BRUTO (SÓ PRONTUÁRIO)");
         console.log("=======================================================");
-        const caso2 = await app.invoke({
-            mensagens: [new HumanMessage("Faz três semanas que só consigo dormir 2 horas por noite, acordo com taquicardia e meu remédio antigo parece que parou de fazer efeito.")]
+        // Repare: mensagens começa zerado (nova sessão), passando apenas o resumoClinico salvo!
+        const sessao2 = await app.invoke({
+            resumoClinico: sessao1.resumoClinico,
+            mensagens: [new HumanMessage("Oi doutor, voltei. Tentei fazer o exercício que você me passou na semana passada, mas na hora H travei de novo antes da reunião com a diretoria.")]
         });
-        console.log("\n💬 Resposta do Especialista (" + caso2.encaminhamento + "):\n", caso2.mensagens[caso2.mensagens.length - 1].content);
-
-        console.log("\n=======================================================");
-        console.log("CASO 3: FOCO EXISTENCIAL / INCONSCIENTE");
-        console.log("=======================================================");
-        const caso3 = await app.invoke({
-            mensagens: [new HumanMessage("Percebi que sempre escolho parceiros que me rejeitam da mesma forma que meu pai fazia na minha infância. Sinto um vazio que não sei explicar de onde vem.")]
-        });
-        console.log("\n💬 Resposta do Especialista (" + caso3.encaminhamento + "):\n", caso3.mensagens[caso3.mensagens.length - 1].content);
+        console.log("💬 Resposta Sessão 2:\n", sessao2.mensagens[sessao2.mensagens.length - 1].content);
 
     } catch (erro) {
         console.error("\nErro na execução:", erro.message);
     }
 }
 
-rodarSimulacaoCompleta();
+testarMemoriaLonga();
