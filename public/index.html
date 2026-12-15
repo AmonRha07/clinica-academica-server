@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Clínica Acadêmica — Atendimento & Prontuário</title>
+    <style>
+        :root {
+            --bg: #0f172a;
+            --panel: #1e293b;
+            --panel-2: #0b1120;
+            --text: #f8fafc;
+            --muted: #94a3b8;
+            --border: #334155;
+            --accent: #38bdf8;
+            --accent-hover: #0ea5e9;
+            --ok: #22c55e;
+            --warn: #f59e0b;
+            --danger: #ef4444;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        header {
+            background: var(--panel);
+            border-bottom: 1px solid var(--border);
+            padding: 14px 20px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-weight: 700;
+            font-size: 1.05rem;
+        }
+
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: var(--warn);
+        }
+
+        .status-dot.online {
+            background: var(--ok);
+        }
+
+        .paciente-controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+        }
+
+        select,
+        input,
+        button {
+            font: inherit;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            background: var(--panel-2);
+            color: var(--text);
+            padding: 8px 12px;
+        }
+
+        button {
+            background: var(--accent);
+            color: #06202a;
+            font-weight: 600;
+            border: none;
+            cursor: pointer;
+            transition: background 0.15s ease;
+        }
+
+        button:hover:not(:disabled) {
+            background: var(--accent-hover);
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        button.secondary {
+            background: var(--panel-2);
+            color: var(--text);
+            border: 1px solid var(--border);
+        }
+
+        button.secondary:hover:not(:disabled) {
+            background: #172033;
+        }
+
+        main {
+            flex: 1;
+            display: grid;
+            grid-template-columns: 1.35fr 1fr;
+            gap: 16px;
+            padding: 16px 20px;
+            max-width: 1400px;
+            width: 100%;
+            margin: 0 auto;
+        }
+
+        @media (max-width: 900px) {
+            main {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .card {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            min-height: 520px;
+        }
+
+        .card-header {
+            padding: 12px 16px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            background: rgba(15, 23, 42, 0.45);
+        }
+
+        .badge {
+            font-size: 0.78rem;
+            padding: 4px 10px;
+            border-radius: 999px;
+            background: #172554;
+            color: #93c5fd;
+            border: 1px solid #1d4ed8;
+            font-weight: 600;
+        }
+
+        .badge.emergencia {
+            background: #450a0a;
+            color: #fca5a5;
+            border-color: var(--danger);
+        }
+
+        .alerta-emergencia {
+            display: none;
+            margin: 12px 16px 0;
+            padding: 12px 14px;
+            border-radius: 8px;
+            background: #450a0a;
+            border: 1px solid var(--danger);
+            color: #fecaca;
+            font-size: 0.9rem;
+            line-height: 1.45;
+        }
+
+        .alerta-emergencia.visivel {
+            display: block;
+        }
+
+        .chat-log {
+            flex: 1;
+            padding: 16px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .msg {
+            max-width: 85%;
+            padding: 10px 14px;
+            border-radius: 10px;
+            line-height: 1.5;
+            white-space: pre-wrap;
+            font-size: 0.94rem;
+        }
+
+        .msg.usuario {
+            align-self: flex-end;
+            background: #0369a1;
+            color: #f0f9ff;
+        }
+
+        .msg.agente {
+            align-self: flex-start;
+            background: var(--panel-2);
+            border: 1px solid var(--border);
+        }
+
+        .msg-meta {
+            font-size: 0.72rem;
+            color: var(--muted);
+            margin-bottom: 4px;
+            font-weight: 600;
+        }
+
+        .chat-form {
+            padding: 12px 16px;
+            border-top: 1px solid var(--border);
+            display: flex;
+            gap: 8px;
+            background: rgba(15, 23, 42, 0.45);
+        }
+
+        .chat-form input {
+            flex: 1;
+        }
+
+        .prontuario-body {
+            padding: 16px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            font-size: 0.9rem;
+            line-height: 1.55;
+        }
+
+        .meta-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 8px;
+        }
+
+        .meta-box {
+            background: var(--panel-2);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px;
+        }
+
+        .meta-box span {
+            display: block;
+            font-size: 0.72rem;
+            color: var(--muted);
+            margin-bottom: 2px;
+        }
+
+        .meta-box strong {
+            font-size: 0.88rem;
+            word-break: break-word;
+        }
+
+        .resumo-box {
+            background: var(--panel-2);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 12px;
+            white-space: pre-wrap;
+            color: #e2e8f0;
+            flex: 1;
+        }
+    </style>
+</head>
+
+<body>
+    <header>
+        <div class="brand">
+            <span id="statusDot" class="status-dot" title="Verificando API..."></span>
+            <span>Clínica Acadêmica Multi-Agente</span>
+        </div>
+
+        <div class="paciente-controls">
+            <select id="selectPaciente" title="Selecionar paciente existente"></select>
+            <input id="novoPacienteId" type="text" placeholder="Novo ID (ex: pac_010)" style="width: 170px;" />
+            <button id="btnCriarPaciente" class="secondary" type="button">Selecionar / Criar</button>
+        </div>
+    </header>
+
+    <main>
+        <section class="card">
+            <div class="card-header">
+                <div>
+                    <strong>Atendimento</strong>
+                    <span id="subtituloPaciente"
+                        style="color: var(--muted); font-size: 0.85rem; margin-left: 8px;"></span>
+                </div>
+                <span id="badgeEspecialista" class="badge">Aguardando turno</span>
+            </div>
+
+            <div id="alertaEmergencia" class="alerta-emergencia">
+                <strong>Protocolo de Emergência Ativado:</strong> O fluxo clínico foi bloqueado por segurança. Se houver
+                risco imediato, procure ajuda de emergência ou ligue para o <strong>CVV (188)</strong>.
+            </div>
+
+            <div id="chatLog" class="chat-log"></div>
+
+            <form id="chatForm" class="chat-form">
+                <input id="campoMensagem" type="text" placeholder="Digite a mensagem do paciente..." autocomplete="off"
+                    required />
+                <button id="btnEnviar" type="submit">Enviar</button>
+            </form>
+        </section>
+
+        <aside class="card">
+            <div class="card-header">
+                <strong>Prontuário Clínico Longitudinal</strong>
+                <button id="btnAtualizarProntuario" class="secondary" type="button"
+                    style="padding: 5px 10px; font-size: 0.8rem;">Atualizar</button>
+            </div>
+
+            <div class="prontuario-body">
+                <div class="meta-grid">
+                    <div class="meta-box">
+                        <span>Paciente ID</span>
+                        <strong id="metaId">—</strong>
+                    </div>
+                    <div class="meta-box">
+                        <span>Total de Interações</span>
+                        <strong id="metaInteracoes">0</strong>
+                    </div>
+                    <div class="meta-box">
+                        <span>Último Encaminhamento</span>
+                        <strong id="metaEncaminhamento">—</strong>
+                    </div>
+                    <div class="meta-box">
+                        <span>Última Atualização</span>
+                        <strong id="metaAtualizado">—</strong>
+                    </div>
+                </div>
+
+                <div id="resumoClinico" class="resumo-box">Nenhum prontuário consolidado ainda.</div>
+            </div>
+        </aside>
+    </main>
+
+    <script>
+        const API_BASE = "";
+        let pacienteAtual = "Draxen";
+        let mensagensAnteriores = [];
+
+        const elStatusDot = document.getElementById("statusDot");
+        const elSelect = document.getElementById("selectPaciente");
+        const elNovoId = document.getElementById("novoPacienteId");
+        const elBtnCriar = document.getElementById("btnCriarPaciente");
+        const elSubtitulo = document.getElementById("subtituloPaciente");
+        const elBadge = document.getElementById("badgeEspecialista");
+        const elAlerta = document.getElementById("alertaEmergencia");
+        const elChatLog = document.getElementById("chatLog");
+        const elForm = document.getElementById("chatForm");
+        const elInput = document.getElementById("campoMensagem");
+        const elBtnEnviar = document.getElementById("btnEnviar");
+        const elBtnAtualizar = document.getElementById("btnAtualizarProntuario");
+
+        const elMetaId = document.getElementById("metaId");
+        const elMetaInteracoes = document.getElementById("metaInteracoes");
+        const elMetaEncaminhamento = document.getElementById("metaEncaminhamento");
+        const elMetaAtualizado = document.getElementById("metaAtualizado");
+        const elResumo = document.getElementById("resumoClinico");
+
+        function adicionarBolha(autor, texto, especialista = "") {
+            const div = document.createElement("div");
+            div.className = `msg ${autor === "usuario" ? "usuario" : "agente"}`;
+
+            const meta = document.createElement("div");
+            meta.className = "msg-meta";
+            meta.textContent = autor === "usuario" ? "Paciente" : (especialista || "Especialista");
+
+            const corpo = document.createElement("div");
+            corpo.textContent = texto;
+
+            div.appendChild(meta);
+            div.appendChild(corpo);
+            elChatLog.appendChild(div);
+            elChatLog.scrollTop = elChatLog.scrollHeight;
+        }
+
+        function atualizarBadge(encaminhamento, risco) {
+            elAlerta.classList.toggle("visivel", Boolean(risco));
+            elBadge.classList.toggle("emergencia", Boolean(risco));
+            elBadge.textContent = risco
+                ? "EMERGÊNCIA / BLOQUEADO"
+                : (encaminhamento || "Aguardando turno");
+        }
+
+        async function verificarSaude() {
+            try {
+                const res = await fetch(`${API_BASE}/health`);
+                elStatusDot.classList.toggle("online", res.ok);
+            } catch {
+                elStatusDot.classList.remove("online");
+            }
+        }
+
+        async function carregarListaPacientes(selecionarId = null) {
+            try {
+                const res = await fetch(`${API_BASE}/api/pacientes`);
+                const data = await res.json();
+                const ids = (data.pacientes || []).map((p) => p.pacienteId);
+
+                if (selecionarId && !ids.includes(selecionarId)) {
+                    ids.unshift(selecionarId);
+                }
+
+                elSelect.innerHTML = "";
+                ids.forEach((id) => {
+                    const opt = document.createElement("option");
+                    opt.value = id;
+                    opt.textContent = id;
+                    if (id === pacienteAtual) opt.selected = true;
+                    elSelect.appendChild(opt);
+                });
+            } catch (err) {
+                console.error("Erro ao listar pacientes:", err);
+            }
+        }
+
+        async function carregarProntuario(id) {
+            elSubtitulo.textContent = `• Paciente: ${id}`;
+            try {
+                const res = await fetch(`${API_BASE}/api/pacientes/${encodeURIComponent(id)}`);
+                if (!res.ok) {
+                    elMetaId.textContent = id;
+                    elMetaInteracoes.textContent = "0";
+                    elMetaEncaminhamento.textContent = "triagem";
+                    elMetaAtualizado.textContent = "Novo registro";
+                    elResumo.textContent = "Nenhum prontuário consolidado ainda. Envie a primeira mensagem para iniciar.";
+                    atualizarBadge("Aguardando turno", false);
+                    return;
+                }
+
+                const p = await res.json();
+                elMetaId.textContent = p.pacienteId || id;
+                elMetaInteracoes.textContent = p.totalInteracoes ?? 0;
+                elMetaEncaminhamento.textContent = p.ultimoEncaminhamento || "—";
+                elMetaAtualizado.textContent = p.atualizadoEm
+                    ? new Date(p.atualizadoEm).toLocaleString("pt-BR")
+                    : "—";
+                elResumo.textContent = p.resumoClinico || "Nenhum prontuário consolidado ainda.";
+                atualizarBadge(p.ultimoEncaminhamento, false);
+            } catch (err) {
+                elResumo.textContent = `Erro ao carregar prontuário: ${err.message}`;
+            }
+        }
+
+        async function trocarPaciente(novoId) {
+            const limpo = (novoId || "").trim();
+            if (!limpo) return;
+            pacienteAtual = limpo;
+            mensagensAnteriores = [];
+            elChatLog.innerHTML = "";
+            await carregarListaPacientes(pacienteAtual);
+            await carregarProntuario(pacienteAtual);
+        }
+
+        elSelect.addEventListener("change", (e) => trocarPaciente(e.target.value));
+
+        elBtnCriar.addEventListener("click", async () => {
+            const idDigitado = elNovoId.value.trim();
+            if (!idDigitado) return;
+            await fetch(`${API_BASE}/api/pacientes`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ pacienteId: idDigitado })
+            });
+            elNovoId.value = "";
+            await trocarPaciente(idDigitado);
+        });
+
+        elBtnAtualizar.addEventListener("click", () => carregarProntuario(pacienteAtual));
+
+        elForm.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const texto = elInput.value.trim();
+            if (!texto) return;
+
+            elInput.value = "";
+            elBtnEnviar.disabled = true;
+            elInput.disabled = true;
+
+            adicionarBolha("usuario", texto);
+            atualizarBadge("Processando...", false);
+
+            try {
+                const res = await fetch(`${API_BASE}/api/chat`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        pacienteId: pacienteAtual,
+                        mensagem: texto,
+                        mensagensAnteriores
+                    })
+                });
+
+                const data = await res.json();
+                if (!res.ok) {
+                    throw new Error(data.erro || "Erro na resposta da API");
+                }
+
+                mensagensAnteriores = (data.mensagens || []).map((m) => ({
+                    role: m.tipo === "human" ? "user" : "assistant",
+                    content: m.conteudo
+                }));
+
+                adicionarBolha("agente", data.resposta, data.encaminhamento);
+                atualizarBadge(data.encaminhamento, data.risco);
+                await carregarListaPacientes(pacienteAtual);
+                await carregarProntuario(pacienteAtual);
+            } catch (err) {
+                adicionarBolha("agente", `Erro ao comunicar com a API: ${err.message}`, "Sistema");
+            } finally {
+                elBtnEnviar.disabled = false;
+                elInput.disabled = false;
+                elInput.focus();
+            }
+        });
+
+        (async () => {
+            await verificarSaude();
+            await carregarListaPacientes(pacienteAtual);
+            await carregarProntuario(pacienteAtual);
+        })();
+    </script>
+</body>
+
+</html>
