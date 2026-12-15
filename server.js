@@ -4,7 +4,13 @@ const express = require("express");
 const cors = require("cors");
 
 const { processarMensagemPaciente } = require("./index.js");
-const { obterPaciente, carregarTodosPacientes } = require("./src/storage/pacientesStore.js");
+const {
+    obterPaciente,
+    carregarTodosPacientes,
+    removerPaciente,
+    registrarMensagemClinica,
+    buscarUltimasMensagens
+} = require("./src/storage/pacientesStore.js");
 
 const app = express();
 const PORTA = process.env.PORT || 3000;
@@ -43,6 +49,21 @@ app.post("/api/chat", async (req, res) => {
             mensagensAnteriores
         });
 
+        await registrarMensagemClinica({
+            pacienteId: resultado.pacienteId,
+            papel: "usuario",
+            conteudo: mensagem.trim(),
+            risco: Boolean(resultado.risco)
+        });
+
+        await registrarMensagemClinica({
+            pacienteId: resultado.pacienteId,
+            papel: "agente",
+            especialista: resultado.encaminhamento || null,
+            conteudo: resultado.resposta || "",
+            risco: Boolean(resultado.risco)
+        });
+
         const historicoSerializado = (resultado.mensagens || []).map((msg) => ({
             tipo: typeof msg._getType === "function" ? msg._getType() : "mensagem",
             conteudo: msg.content
@@ -67,7 +88,7 @@ app.post("/api/chat", async (req, res) => {
 });
 
 // ==========================================
-// 3. CONSULTAR PACIENTE E PRONTUÁRIO
+// 3. CONSULTAR, CRIAR E EXCLUIR PACIENTE
 // ==========================================
 app.get("/api/pacientes", (req, res) => {
     try {
@@ -87,7 +108,7 @@ app.get("/api/pacientes", (req, res) => {
     }
 });
 
-app.get("/api/pacientes/:id", (req, res) => {
+app.get("/api/pacientes/:id", async (req, res) => {
     try {
         const { id } = req.params;
         const todos = carregarTodosPacientes();
@@ -96,7 +117,12 @@ app.get("/api/pacientes/:id", (req, res) => {
             return res.status(404).json({ erro: `Paciente '${id}' não encontrado.` });
         }
 
-        return res.json(todos[id]);
+        const ultimasMensagens = await buscarUltimasMensagens(id, 4);
+
+        return res.json({
+            ...todos[id],
+            ultimasMensagens
+        });
     } catch (erro) {
         return res.status(500).json({ erro: "Erro ao buscar prontuário.", detalhes: erro.message });
     }
@@ -116,10 +142,26 @@ app.post("/api/pacientes", (req, res) => {
     }
 });
 
+app.delete("/api/pacientes/:id", (req, res) => {
+    try {
+        const { id } = req.params;
+        const removido = removerPaciente(id);
+
+        if (!removido) {
+            return res.status(404).json({ erro: `Paciente '${id}' não encontrado.` });
+        }
+
+        return res.json({ status: "ok", mensagem: `Paciente '${id}' removido com sucesso.` });
+    } catch (erro) {
+        return res.status(500).json({ erro: "Erro ao remover paciente.", detalhes: erro.message });
+    }
+});
+
 app.listen(PORTA, () => {
     console.log(`\n🚀 Clínica Acadêmica API rodando em http://localhost:${PORTA}`);
-    console.log(`   - GET  http://localhost:${PORTA}/health`);
-    console.log(`   - POST http://localhost:${PORTA}/api/chat`);
-    console.log(`   - GET  http://localhost:${PORTA}/api/pacientes`);
-    console.log(`   - GET  http://localhost:${PORTA}/api/pacientes/:id\n`);
+    console.log(`   - GET    http://localhost:${PORTA}/health`);
+    console.log(`   - POST   http://localhost:${PORTA}/api/chat`);
+    console.log(`   - GET    http://localhost:${PORTA}/api/pacientes`);
+    console.log(`   - GET    http://localhost:${PORTA}/api/pacientes/:id`);
+    console.log(`   - DELETE http://localhost:${PORTA}/api/pacientes/:id\n`);
 });

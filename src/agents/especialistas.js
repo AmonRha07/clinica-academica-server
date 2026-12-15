@@ -1,17 +1,17 @@
 const { ChatGoogleGenerativeAI } = require("@langchain/google-genai");
 const { SystemMessage, AIMessage } = require("@langchain/core/messages");
 
-// 1. TITULAR: 3.8-Flash com maxRetries zerado para não ter loop interno
-const llmProfundo = new ChatGoogleGenerativeAI({
-    model: "gemini-3.8-flash",
+// 1. TITULAR RÁPIDO: 3.5-Flash-Lite para baixa latência e estabilidade diária
+const llmRapido = new ChatGoogleGenerativeAI({
+    model: "gemini-3.5-flash-lite",
     temperature: 0.3,
     maxRetries: 0,
     apiKey: process.env.GEMINI_API_KEY
 });
 
-// 2. RESERVA: 3.5-Flash-Lite para socorrer instantaneamente se o titular travar
-const llmRapido = new ChatGoogleGenerativeAI({
-    model: "gemini-3.5-flash-lite",
+// 2. RESERVA: 3.8-Flash caso o principal falhe ou dê timeout
+const llmProfundo = new ChatGoogleGenerativeAI({
+    model: "gemini-3.8-flash",
     temperature: 0.3,
     maxRetries: 0,
     apiKey: process.env.GEMINI_API_KEY
@@ -36,28 +36,28 @@ function montarPromptComProntuario(promptBase, resumoClinico) {
 // 5. MOTOR HÍBRIDO COM ABORTCONTROLLER
 async function invocarEspecialistaHibrido(instrucoes) {
     const controllerPrincipal = new AbortController();
-    const timerPrincipal = setTimeout(() => controllerPrincipal.abort(), 8000);
+    const timerPrincipal = setTimeout(() => controllerPrincipal.abort(), 20000);
 
     try {
-        const respostaProfunda = await llmProfundo.invoke(instrucoes, {
+        const respostaRapida = await llmRapido.invoke(instrucoes, {
             signal: controllerPrincipal.signal
         });
         clearTimeout(timerPrincipal);
-        return respostaProfunda;
+        return respostaRapida;
 
     } catch (erro) {
         clearTimeout(timerPrincipal);
-        console.log(`⚡ [Auto-Switch] 3.8-flash demorou muito ou travou (${erro.message}). Mudando para o 3.5-flash-lite...`);
+        console.log(`⚡ [Auto-Switch] 3.5-flash-lite demorou muito ou travou (${erro.message}). Mudando para o 3.8-flash...`);
 
         const controllerReserva = new AbortController();
-        const timerReserva = setTimeout(() => controllerReserva.abort(), 6000);
+        const timerReserva = setTimeout(() => controllerReserva.abort(), 15000);
 
         try {
-            const respostaRapida = await llmRapido.invoke(instrucoes, {
+            const respostaProfunda = await llmProfundo.invoke(instrucoes, {
                 signal: controllerReserva.signal
             });
             clearTimeout(timerReserva);
-            return respostaRapida;
+            return respostaProfunda;
         } catch (erroReserva) {
             clearTimeout(timerReserva);
             throw new Error("Ambos os modelos falharam por tempo limite: " + erroReserva.message);

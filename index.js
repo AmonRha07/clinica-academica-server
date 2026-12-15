@@ -12,6 +12,40 @@ const {
 const { atualizarProntuarioClinico } = require("./src/agents/prontuario.js");
 const { obterPaciente, salvarEvolucaoPaciente } = require("./src/storage/pacientesStore.js");
 
+const ESPECIALISTAS_VALIDOS = new Set([
+    "psicologo_tcc",
+    "psiquiatra",
+    "terapeuta_analitico"
+]);
+
+function usuarioSolicitouTrocaEspecialista(texto = "") {
+    const normalizado = texto.toLowerCase();
+    const padroesTroca = [
+        /\btrocar\b.*\b(especialista|profissional|psic[oó]logo|psiquiatra|terapeuta|m[eé]dico|abordagem)\b/i,
+        /\bmudar\b.*\b(especialista|profissional|psic[oó]logo|psiquiatra|terapeuta|m[eé]dico|abordagem)\b/i,
+        /\b(falar|conversar|passar|ser atendido)\b.*\b(com|pelo|pela)\b.*\b(psic[oó]logo|psiquiatra|terapeuta|m[eé]dico|tcc|anal[ií]tic[oa])\b/i,
+        /\boutro\b.*\b(especialista|profissional|psic[oó]logo|psiquiatra|terapeuta|m[eé]dico)\b/i
+    ];
+    return padroesTroca.some((regex) => regex.test(normalizado));
+}
+
+function aplicarContextoAnamnese(prontuarioBase, totalInteracoes) {
+    const semProntuario = !prontuarioBase || !prontuarioBase.trim();
+    if (totalInteracoes >= 2 && !semProntuario) {
+        return prontuarioBase;
+    }
+
+    const notaAnamnese = [
+        "[ORIENTAÇÃO DE ANAMNESE INICIAL]",
+        "Esta é uma das primeiras interações deste paciente e o prontuário inicial ainda está em construção.",
+        "Acolha com empatia e convide de forma natural e acolhedora a compartilhar informações básicas iniciais (como o nome ou como prefere ser chamado, idade aproximada e o que o trouxe até aqui hoje), sem parecer um formulário rígido."
+    ].join(" ");
+
+    return prontuarioBase
+        ? `${prontuarioBase}\n\n${notaAnamnese}`
+        : notaAnamnese;
+}
+
 // ==========================================
 // 1. ESTADO GLOBAL DO GRAFO
 // ==========================================
@@ -28,6 +62,10 @@ const AgentState = Annotation.Root({
         reducer: (estadoAtual, novoEncaminhamento) => novoEncaminhamento ?? estadoAtual,
         default: () => "triagem",
     }),
+    especialistaAtual: Annotation({
+        reducer: (estadoAtual, novoEspecialista) => novoEspecialista ?? estadoAtual,
+        default: () => null,
+    }),
     resumoClinico: Annotation({
         reducer: (estadoAtual, novoResumo) => novoResumo ?? estadoAtual,
         default: () => "",
@@ -35,7 +73,50 @@ const AgentState = Annotation.Root({
 });
 
 // ==========================================
-// 2. NÓ DE CONTENÇÃO / EMERGÊNCIA
+// 2. NÓ MAESTRO COM CONTINUIDADE
+// ==========================================
+async function noMaestroComContinuidade(state) {
+    const ultimaMensagemHumana = [...(state.mensagens || [])]
+        .reverse()
+        .find((msg) => msg instanceof HumanMessage || msg?._getType?.() === "human");
+
+    const textoUsuario = typeof ultimaMensagemHumana?.content === "string"
+        ? ultimaMensagemHumana.content
+        : "";
+
+    const temEspecialistaAtivo = ESPECIALISTAS_VALIDOS.has(state.especialistaAtual);
+    const pediuTroca = usuarioSolicitouTrocaEspecialista(textoUsuario);
+
+    if (temEspecialistaAtivo && !pediuTroca) {
+        console.log(
+            `🔁 [Maestro] Continuidade ativa: mantendo especialista '${state.especialistaAtual}'.`
+        );
+        return {
+            encaminhamento: state.especialistaAtual,
+            especialistaAtual: state.especialistaAtual
+        };
+    }
+
+    if (temEspecialistaAtivo && pediuTroca) {
+        console.log(
+            `🔄 [Maestro] Solicitação de troca detectada (anterior: '${state.especialistaAtual}'). Reavaliando triagem...`
+        );
+    }
+
+    const decisao = await realizarTriagemClinica(state);
+    const especialistaEscolhido = decisao?.encaminhamento || decisao?.especialistaAtual || state.encaminhamento;
+
+    return {
+        ...decisao,
+        encaminhamento: especialistaEscolhido,
+        especialistaAtual: ESPECIALISTAS_VALIDOS.has(especialistaEscolhido)
+            ? especialistaEscolhido
+            : state.especialistaAtual
+    };
+}
+
+// ==========================================
+// 3. NÓ DE CONTENÇÃO / EMERGÊNCIA
 // ==========================================
 async function noProtocoloEmergencia() {
     console.log("🚨 [ALERTA CRÍTICO] Risco iminente detectado pelo Guardião!");
@@ -52,7 +133,7 @@ async function noProtocoloEmergencia() {
 }
 
 // ==========================================
-// 3. ROTEAMENTO CONDICIONAL
+// 4. ROTEAMENTO CONDICIONAL
 // ==========================================
 function decidirRotaSeguranca(state) {
     return state.risco === true ? "rota_emergencia" : "rota_segura";
@@ -63,11 +144,11 @@ function decidirRotaEspecialista(state) {
 }
 
 // ==========================================
-// 4. CONSTRUÇÃO DO GRAFO
+// 5. CONSTRUÇÃO DO GRAFO
 // ==========================================
 const grafoClinica = new StateGraph(AgentState)
     .addNode("guardiao", avaliarRiscoSeguranca)
-    .addNode("maestro", realizarTriagemClinica)
+    .addNode("maestro", noMaestroComContinuidade)
     .addNode("protocolo_emergencia", noProtocoloEmergencia)
     .addNode("psicologo_tcc", atenderPsicologoTCC)
     .addNode("psiquiatra", atenderPsiquiatra)
@@ -97,7 +178,7 @@ const grafoClinica = new StateGraph(AgentState)
 const app = grafoClinica.compile();
 
 // ==========================================
-// 5. FUNÇÃO DE ENTRADA COM PERSISTÊNCIA
+// 6. FUNÇÃO DE ENTRADA COM PERSISTÊNCIA
 // ==========================================
 async function processarMensagemPaciente({
     pacienteId = "paciente_padrao",
@@ -114,16 +195,35 @@ async function processarMensagemPaciente({
         ? resumoClinico
         : (registroPaciente.resumoClinico || "");
 
-    const historicoInicial = [...mensagensAnteriores, new HumanMessage(mensagem.trim())];
+    const prontuarioComAnamnese = aplicarContextoAnamnese(
+        prontuarioBase,
+        registroPaciente.totalInteracoes || 0
+    );
+
+    const especialistaBruto = registroPaciente.ultimoEncaminhamento || registroPaciente.ultimo_encaminhamento;
+    const especialistaSalvo = ESPECIALISTAS_VALIDOS.has(especialistaBruto)
+        ? especialistaBruto
+        : null;
+
+    const historicoInicial = [
+        ...mensagensAnteriores,
+        new HumanMessage(mensagem.trim())
+    ];
 
     const estadoFinal = await app.invoke({
         mensagens: historicoInicial,
-        resumoClinico: prontuarioBase
+        resumoClinico: prontuarioComAnamnese,
+        especialistaAtual: especialistaSalvo
     });
+
+    const encaminhamentoParaSalvar = ESPECIALISTAS_VALIDOS.has(estadoFinal.encaminhamento)
+        ? estadoFinal.encaminhamento
+        : (especialistaSalvo || estadoFinal.encaminhamento);
 
     const registroAtualizado = salvarEvolucaoPaciente(pacienteId, {
         resumoClinico: estadoFinal.resumoClinico,
-        encaminhamento: estadoFinal.encaminhamento,
+        encaminhamento: encaminhamentoParaSalvar,
+        ultimoEncaminhamento: encaminhamentoParaSalvar,
         risco: estadoFinal.risco
     });
 
@@ -132,7 +232,7 @@ async function processarMensagemPaciente({
     return {
         pacienteId,
         resposta: ultimaMensagem ? ultimaMensagem.content : "",
-        encaminhamento: estadoFinal.encaminhamento,
+        encaminhamento: encaminhamentoParaSalvar,
         risco: estadoFinal.risco,
         resumoClinico: registroAtualizado.resumoClinico,
         totalInteracoes: registroAtualizado.totalInteracoes,

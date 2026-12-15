@@ -68,7 +68,10 @@ async function realizarTriagemClinica(estado) {
 
     console.log("[Maestro] Decisão de Triagem:", analiseJSON);
 
-    return { encaminhamento: analiseJSON.especialista_escolhido };
+    return {
+        encaminhamento: analiseJSON.especialista_escolhido,
+        especialistaAtual: analiseJSON.especialista_escolhido
+    };
 }
 
 module.exports = { realizarTriagemClinica };
